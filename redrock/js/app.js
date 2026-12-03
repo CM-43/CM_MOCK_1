@@ -367,7 +367,8 @@
       text: spec.text || '',
       back: spec.back || '',
       go: spec.go,
-      pauses: !!options.pauses
+      pauses: !!options.pauses,
+      journal: !!options.journal
     };
     if (options.pauses) state.timer.paused = true;
     popupActions.go = options.onGo || function () {};
@@ -394,7 +395,8 @@
                  esc(p.back) + '</button>';
     }
     buttons += '<button class="btn" data-act="popup-go" type="button">' + esc(p.go) + '</button>';
-    return '<div class="modal-backdrop" role="dialog" aria-modal="true">' +
+    return '<div class="modal-backdrop' + (p.journal ? ' beside-journal' : '') +
+             '" role="dialog" aria-modal="true">' +
              '<div class="modal">' +
                '<div class="modal-body">' +
                  '<h2>' + esc(p.title) + '</h2>' +
@@ -478,6 +480,12 @@
      `list` lets a "collect" case have its own separate journal, which starts
      empty, exactly as the current simulation does. */
   function journalHtml(list, emptyMessage) {
+    /* At the Analysis break the journal is on show but READ-ONLY, exactly as
+       in the current simulation: nothing can be dragged, reordered, renamed,
+       marked or removed, and an entry cannot be opened or closed either (the
+       old simulation's expand arrow only started working after Continue).
+       Entries opened during the Investigation stay open. */
+    var reading = !!(state.ui.popup && state.ui.popup.journal && list === state.journal);
     var rows = '';
     if (!list.length) {
       rows = '<p class="journal-empty">' + esc(emptyMessage) + '</p>';
@@ -493,10 +501,12 @@
             ' title="Click to rename">' + textToHtml(e.title) + '</span>';
 
         rows +=
-          '<div class="journal-item' + (e.marked ? ' is-marked' : '') + '" draggable="true"' +
+          '<div class="journal-item' + (e.marked ? ' is-marked' : '') + '"' +
+            (reading ? '>' :
+              ' draggable="true"' +
               ' data-drag=\'' + attr(JSON.stringify({ kind: 'journal', id: e.id, text: e.text })) + '\'' +
-              ' data-drop=\'' + attr(JSON.stringify({ target: 'journal-slot', id: e.id })) + '\'>' +
-            '<div class="journal-head">' +
+              ' data-drop=\'' + attr(JSON.stringify({ target: 'journal-slot', id: e.id })) + '\'>') +
+            '<div class="journal-head"' + (reading ? ' inert' : '') + '>' +
               '<button class="mark-btn' + (e.marked ? ' is-on' : '') + '" type="button"' +
                 ' data-act="mark" data-id="' + attr(e.id) + '"' +
                 ' aria-pressed="' + (e.marked ? 'true' : 'false') + '"' +
@@ -514,7 +524,8 @@
               '<span class="journal-text' + (longText && !e.expanded ? ' is-clipped' : '') + '">' +
                 textToHtml(e.text) + '</span>' +
               (longText
-                ? '<button class="mini-btn expand" type="button" data-act="expand" data-id="' +
+                ? '<button class="mini-btn expand" type="button"' + (reading ? ' inert' : '') +
+                  ' data-act="expand" data-id="' +
                   attr(e.id) + '" aria-expanded="' + (e.expanded ? 'true' : 'false') +
                   '" aria-label="' + (e.expanded ? 'Show less' : 'Show all of it') + '">' +
                   (e.expanded ? '▴' : '▾') + '</button>'
@@ -535,7 +546,7 @@
        collect case's own journal are different lists, so they get different
        keys: one must never open at the other's position. */
     var scrollKey = list === state.journal ? 'journal' : 'journal-case-' + state.cases.current;
-    return '<div class="journal">' +
+    return '<div class="journal' + (reading ? ' is-reading' : '') + '">' +
              '<h2>Research Journal</h2>' +
              (hint ? '<p class="journal-hint">' + hintWithIcon(hint) + '</p>' : '') +
              '<div class="journal-list" data-scroll="' + attr(scrollKey) + '" data-drop=\'' +
@@ -2660,6 +2671,8 @@
     }
 
     app.innerHTML = html + popupHtml();
+    lockBehindPause();
+    fitBesideJournal();
 
     restoreScroll();
     drawWarning();
@@ -2676,6 +2689,38 @@
       }
     }
     checkSize();
+  }
+
+  /* WHILE THE CLOCK IS PAUSED, NOTHING BEHIND THE POPUP CAN BE USED.
+     The blurred backdrop stops the mouse but not the keyboard: Tab used to
+     walk past the popup into the answer boxes, the calculator and the tabs,
+     so they could be used in untimed time. `inert` takes all three columns
+     out of reach of both, including the right-hand column, which holds the
+     calculator on some cases. The header (clock, full screen) is left alone.
+     The one exception is the Analysis break: there the journal column stays
+     in reach, and journalHtml() draws it read-only. */
+  function lockBehindPause() {
+    document.body.classList.toggle('journal-break', !!(state.ui.popup && state.ui.popup.journal));
+    if (!state.ui.popup || !state.ui.popup.pauses) return;
+    var parts = app.querySelectorAll(state.ui.popup.journal ? '.columns > *:not(.side-col)'
+                                                            : '.columns > *');
+    for (var i = 0; i < parts.length; i++) parts[i].setAttribute('inert', '');
+  }
+
+  /* THE ANALYSIS BREAK LEAVES THE RESEARCH JOURNAL IN VIEW, as the current
+     simulation does and as the course teaches: candidates may look over what
+     they collected while the clock is stopped. The blur and the popup cover
+     only the screen to the LEFT of the journal, so the journal stays sharp
+     and the popup is centred over the area it covers, never on top of the
+     journal (at the lesson size, 1120 x 630, a full-width popup overlapped
+     it). Measured after every redraw and on every resize. */
+  function fitBesideJournal() {
+    var backdrop = app.querySelector('.modal-backdrop.beside-journal');
+    if (!backdrop) return;
+    var side = app.querySelector('.side-col');
+    if (!side) { backdrop.style.right = ''; return; }
+    var left = side.getBoundingClientRect().left;
+    backdrop.style.right = Math.max(0, document.documentElement.clientWidth - left) + 'px';
   }
 
   function rememberScroll() {
@@ -2873,7 +2918,9 @@
       /* The clock stops while the tutorial popup is up, and starts again the
          moment it is dismissed. Two pauses in the whole run: this one and
          the one before the cases (R-D16). */
-      openPopup('analysis_tutorial', { pauses: true });
+      /* `journal: true` keeps the Research Journal in view beside the popup
+         (fitBesideJournal() below), as the current simulation does. */
+      openPopup('analysis_tutorial', { pauses: true, journal: true });
       return;
     }
     render();
@@ -3253,11 +3300,18 @@
     'csv': function () { if (!isDemo()) downloadCsv(); }
   };
 
+  /* While the clock is paused, only these respond. A second lock behind
+     lockBehindPause(), for a browser that does not know `inert`. */
+  var PAUSE_ALLOWED = { 'popup-go': true, 'popup-back': true,
+                        'fullscreen': true, 'dismiss-warning': true };
+
   document.addEventListener('click', function (event) {
     var element = event.target.closest ? event.target.closest('[data-act]') : null;
     if (!element) return;
-    var action = ACTIONS[element.getAttribute('data-act')];
+    var act = element.getAttribute('data-act');
+    var action = ACTIONS[act];
     if (!action) return;
+    if (state && state.ui.popup && state.ui.popup.pauses && !PAUSE_ALLOWED[act]) return;
     event.preventDefault();
     action(element);
   });
@@ -3486,6 +3540,7 @@
     tooSmall.hidden = !small;
   }
   window.addEventListener('resize', checkSize);
+  window.addEventListener('resize', fitBesideJournal);
   document.addEventListener('fullscreenchange', function () { if (state) render(); });
 
   /* ====================================================================== *
