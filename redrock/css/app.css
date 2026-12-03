@@ -77,6 +77,16 @@
    clock is paused the header bar sits above the backdrop instead. Nothing
    in it moves; it is only no longer blurred. */
 body.clock-paused .header-bar { z-index: 110; }
+/* The Analysis break (fitBesideJournal() in app.js): the journal stays in
+   view but read-only, as in the current simulation. Its rename, mark, remove
+   and expand buttons are faded so they read as locked. */
+.journal.is-reading .mark-btn,
+.journal.is-reading .mini-btn { opacity: 0.3; }
+.journal.is-reading .journal-title { cursor: default; }
+/* A minute warning still on screen when the Analysis break opens would sit
+   half over the blur and half over the journal; lift it above the blur so it
+   stays whole and readable, as the clock is. */
+body.journal-break .time-warning { z-index: 110; }
 .timer-paused {
   position: absolute;
   top: calc(100% + 1px);
